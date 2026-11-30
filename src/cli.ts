@@ -13,6 +13,7 @@ import { initComponentMap, loadComponentMap } from './component-map'
 import { logInitResult } from './sync-logger'
 import { createFigmaMCPAdapter } from './adapters/figma-mcp'
 import type { MCPToolCaller } from './adapters/figma-mcp'
+import { createFixtureCaller, loadFixture, fixtureModeRefuses } from './fixture'
 import type { SyncDirection } from './engine'
 
 // ── Argument parsing ─────────────────────────────────────────────────
@@ -23,6 +24,7 @@ type ParsedArgs = {
   json: boolean
   direction?: SyncDirection
   dryRun: boolean
+  fixturePath?: string
 }
 
 function parseArgs(argv: string[]): ParsedArgs {
@@ -47,6 +49,22 @@ function parseArgs(argv: string[]): ParsedArgs {
     } else if (arg === '--dry-run') {
       result.dryRun = true
       i++
+    } else if (arg === '--fixture' || arg.startsWith('--fixture=')) {
+      const inline = arg.startsWith('--fixture=')
+        ? arg.slice('--fixture='.length)
+        : undefined
+      if (inline !== undefined) {
+        result.fixturePath = inline
+        i++
+      } else {
+        i++
+        const path = args[i]
+        if (!path) {
+          error('--fixture needs a path to a fixture JSON file.')
+        }
+        result.fixturePath = path
+        i++
+      }
     } else if (arg === '--direction') {
       i++
       const dir = args[i]
@@ -287,6 +305,9 @@ Options:
   --json                        Output as JSON (drift command)
   --direction <dir>             Sync direction: code-to-figma | figma-to-code
   --dry-run                     Print planned operations without executing
+  --fixture <path>              Serve Figma data from a fixture JSON file.
+                                No Figma session is used. Also settable with
+                                FIGMA_DRIFT_FIXTURE.
   `.trim()
   )
 }
@@ -309,6 +330,30 @@ function createMCPCaller(): MCPToolCaller {
   }
 }
 
+/**
+ * Build the MCP caller and the file key for this run.
+ *
+ * Fixture mode wins when a fixture is available, from --fixture or from
+ * FIGMA_DRIFT_FIXTURE. That is what lets `drift` run in CI, where there is no
+ * Figma session and never will be one.
+ */
+function resolveCaller(
+  args: ParsedArgs
+): { caller: MCPToolCaller; fileKey: string; fixture: boolean } {
+  const fixturePath = args.fixturePath ?? process.env.FIGMA_DRIFT_FIXTURE
+
+  if (!fixturePath) {
+    return { caller: createMCPCaller(), fileKey: '', fixture: false }
+  }
+
+  const fixture = loadFixture(fixturePath)
+  return {
+    caller: createFixtureCaller(fixture),
+    fileKey: fixture.fileKey ?? '',
+    fixture: true
+  }
+}
+
 async function main(): Promise<void> {
   const args = parseArgs(process.argv)
 
@@ -317,8 +362,25 @@ async function main(): Promise<void> {
     process.exit(1)
   }
 
-  const mcpCaller = createMCPCaller()
-  const adapter = createFigmaMCPAdapter(mcpCaller)
+  const { caller, fileKey, fixture } = resolveCaller(args)
+  const adapter = createFigmaMCPAdapter(caller, { fileKey })
+
+  if (fixture) {
+    // stderr, not stdout: stdout stays machine-readable for --json.
+    console.error(
+      'Fixture mode: serving Figma data from a file. No Figma session is used.'
+    )
+
+    // Fixture mode is read-only. `push` would report changes that never
+    // reached Figma, and `pull` rewrites React source files. Neither belongs
+    // in a CI run or a recorded demo.
+    if (fixtureModeRefuses(args.subcommand)) {
+      error(
+        `Fixture mode is read-only, so "${args.subcommand}" is not available.\n` +
+          'Use "init" and "drift", which read the fixture and change nothing.'
+      )
+    }
+  }
 
   try {
     switch (args.subcommand) {
