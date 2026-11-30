@@ -1,0 +1,12 @@
+{
+  "fileKey": "demoFileKey",
+  "componentDirs": ["src/components/ui"],
+  "componentMapPath": ".kiro/sync/component-map.json",
+  "syncLogPath": ".kiro/sync/sync.log",
+  "storyDirMap": {
+    "components/ui/": "src/stories"
+  },
+  "defaultStoryDir": "src/stories",
+  "autoSync": false,
+  "autoStories": false
+}
