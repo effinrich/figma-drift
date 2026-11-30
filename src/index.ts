@@ -158,3 +158,16 @@ export {
   createFigmaMCPAdapter
 } from './adapters/figma-mcp'
 export type { MCPToolCaller, IFigmaMCPAdapter } from './adapters/figma-mcp'
+
+// Fixture mode — run the pipeline with no Figma session
+export { loadFixture, createFixtureCaller } from './fixture'
+export type { FixtureFile, FixtureNode, FixtureSearchHit } from './fixture'
+
+// Code Connect links — link components to Figma nodes offline
+export {
+  readCodeConnectLink,
+  isCodeConnectFile,
+  codeConnectComponentName,
+  isStoryOrTestFile
+} from './code-connect-links'
+export type { CodeConnectLink } from './code-connect-links'
