@@ -65,7 +65,7 @@
   },
   "dependencies": {
     "@cfworker/json-schema": "^4.1.1",
-    "@modelcontextprotocol/server": "^2.0.0-alpha.2",
+    "@modelcontextprotocol/server": "2.0.0-alpha.2",
     "culori": "^4.0.1",
     "ts-morph": "^25.0.0",
     "zod": "^4.3.6"
