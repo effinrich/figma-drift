@@ -15,7 +15,7 @@
   },
   "overrides": [
     {
-      "files": ["**/__tests__/**", "**/*.test.ts"],
+      "files": ["**/__tests__/**", "**/*.test.ts", "demo/**"],
       "rules": {
         "no-unused-vars": "off"
       }
