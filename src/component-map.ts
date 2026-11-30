@@ -9,6 +9,12 @@ import {
   readdirSync
 } from 'node:fs'
 import { join, dirname } from 'node:path'
+import {
+  codeConnectComponentName,
+  isCodeConnectFile,
+  isStoryOrTestFile,
+  readCodeConnectLink,
+} from './code-connect-links'
 import type { ComponentMap, ComponentMapEntry } from './types'
 import type { IFigmaMCPAdapter } from './adapters/figma-mcp'
 import { loadConfig, CONFIG_DEFAULTS } from './config'
@@ -66,7 +72,26 @@ export async function initComponentMap(
   for (const dir of componentDirs) {
     if (!existsSync(dir)) continue
 
-    const files = readdirSync(dir).filter(f => f.endsWith('.tsx'))
+    // A `.figma.tsx` file is a Figma Code Connect LINK, not a component.
+    // Including it here produced two entries for one component (one real, one
+    // phantom), so a drift report showed `Button.figma [unlinked]` directly above
+    // `Button [unlinked]` and read as a confused tool.
+    const files = readdirSync(dir).filter(
+      f =>
+        f.endsWith('.tsx') &&
+        !isCodeConnectFile(f) &&
+        !isStoryOrTestFile(f)
+    )
+
+    // Index the Code Connect links in this directory by component name, so a
+    // component can be linked to its Figma node without a live Figma session.
+    const codeConnectByName = new Map<string, string>()
+    for (const file of readdirSync(dir)) {
+      if (!isCodeConnectFile(file)) continue
+      const link = readCodeConnectLink(join(dir, file))
+      if (!link) continue
+      codeConnectByName.set(codeConnectComponentName(file), link.nodeId)
+    }
 
     for (const file of files) {
       const filePath = join(dir, file)
@@ -76,15 +101,24 @@ export async function initComponentMap(
       let figmaNodeId: string | null = null
       let figmaPageName: string | null = null
 
-      try {
-        const results = await adapter.searchDesignSystem(componentName)
-        if (results.length > 0) {
-          // Use the best match (first result)
-          figmaNodeId = results[0].nodeId || null
-          figmaPageName = results[0].pageName || null
+      // 1. The Code Connect link, when present, is authoritative and needs no
+      //    network. Use it first so the map is useful offline.
+      const linkedNodeId = codeConnectByName.get(componentName)
+      if (linkedNodeId) {
+        figmaNodeId = linkedNodeId
+      } else {
+        // 2. Fall back to a live Figma search. Authoritative when a session is
+        //    available, and the only way to link a component with no Code Connect file.
+        try {
+          const results = await adapter.searchDesignSystem(componentName)
+          if (results.length > 0) {
+            // Use the best match (first result)
+            figmaNodeId = results[0].nodeId || null
+            figmaPageName = results[0].pageName || null
+          }
+        } catch {
+          // Search failed — leave as unlinked
         }
-      } catch {
-        // Search failed — leave as unlinked
       }
 
       entries.push({
