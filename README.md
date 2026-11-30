@@ -21,6 +21,8 @@ Most Figma tools are one-way — they generate code from designs. **figma-drift*
 
 figma-drift communicates with Figma through the [Figma MCP server](https://github.com/figma/mcp-server-guide). You need it connected to your IDE/MCP client.
 
+**Not needed for fixture mode.** If you only want to run drift detection in CI, against a recorded Figma state, skip this section entirely and see [Fixture mode](#fixture-mode).
+
 **Quick setup** — add to your MCP config (VS Code, Cursor, Kiro, etc.):
 
 ```json
@@ -186,6 +188,93 @@ npx @effinrich/figma-drift all --direction code-to-figma
 npx @effinrich/figma-drift all --direction figma-to-code
 npx @effinrich/figma-drift all --dry-run     # preview without changes
 ```
+
+## Fixture mode
+
+Drift detection normally needs a live Figma session. That is fine at a desk
+and impossible in CI, so figma-drift can serve Figma data from a JSON file
+instead:
+
+```bash
+# Serve Figma data from a fixture file. No Figma session is used.
+npx @effinrich/figma-drift drift --fixture figma-fixture.json
+
+# Or set it once and leave the flag off
+export FIGMA_DRIFT_FIXTURE=figma-fixture.json
+npx @effinrich/figma-drift drift
+```
+
+A fixture is the Figma API, recorded:
+
+```json
+{
+  "fileKey": "demoFileKey",
+  "variables": { "name": "Colors", "modes": ["Light"], "variables": [ ... ] },
+  "search": [{ "nodeId": "1:10", "name": "Button" }],
+  "nodes": {
+    "1:10": { "name": "Button", "children": [ ... ] }
+  }
+}
+```
+
+- `nodes` maps a Figma node ID to the payload `get_design_context` would return.
+  Node IDs are accepted in both forms, `1:10` and `1-10`, because a Code
+  Connect link carries the dashed form.
+- `variables` is a variable collection, as `get_variable_defs` would return it.
+- `search` is the result of `search_design_system`. Without it, the fixture
+  matches on node name.
+
+**What fixture mode does not do:** it cannot write. `push`, `pull` and `all`
+are refused in fixture mode, because `push` would report changes that never
+reached Figma and `pull` rewrites React source files. `init` and `drift` read
+the fixture and change nothing.
+
+### Components link offline, without a Figma session
+
+A Figma Code Connect file (`button.figma.tsx`) already contains the node ID in
+plain text, in the repo:
+
+```ts
+figma.connect(Button, 'https://www.figma.com/design/demoFileKey?node-id=1-10', { ... })
+```
+
+figma-drift reads that ID, so `init` links components with no network at all.
+The live Figma search stays as the fallback for components with no Code
+Connect file.
+
+Two things this fixes, both found by running the tool rather than reading it:
+
+- A `.figma.tsx` link file is a link, not a component. Counting it as one
+  produced a phantom entry for every component, and a drift report that showed
+  `Button.figma [unlinked]` directly above `Button [unlinked]`.
+- Story and test files sit next to components and end in `.tsx`. Counting them
+  as components turned 46 components into 162 map entries.
+
+### The demo
+
+`demo/` is three components, a Figma fixture, and a guard:
+
+```bash
+cd demo
+node ../dist/cli.js init --fixture figma-fixture.json
+node ../dist/cli.js drift --fixture figma-fixture.json
+node check-drift.mjs
+```
+
+```
+Components: 3 total, 2 in-sync, 1 drifted, 0 unlinked
+Total differences: 1
+
+✓ Badge [in-sync]
+✗ Button [drifted]
+  color: Figma has hardcoded color #7c3aed for fill at Button/Background (not bound to a token)
+✓ Card [in-sync]
+```
+
+Button's Figma node paints its background with a hardcoded violet while the
+code says `bg-primary`. Badge and Card match on both sides. `check-drift.mjs`
+asserts exactly that, and CI runs it, so the demo cannot quietly stop
+detecting drift.
 
 ## Programmatic API
 
